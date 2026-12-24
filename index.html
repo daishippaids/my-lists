@@ -1,0 +1,379 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0F6E56">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="My Lists">
+<title>My Lists</title>
+<link rel="manifest" href="manifest.json">
+<style>
+:root{color-scheme:light dark;--bg:#f5f7f6;--card:#fff;--text:#1b1f1d;--soft:#59635f;--line:#cfd8d4;--main:#0F6E56;--onmain:#fff;--tint:#E1F5EE;--ontint:#085041}
+@media(prefers-color-scheme:dark){:root{--bg:#121514;--card:#1e2322;--text:#eef2f0;--soft:#a9b5b0;--line:#3b4542;--main:#5DCAA5;--onmain:#04342C;--tint:#085041;--ontint:#E1F5EE}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:16px/1.5 system-ui,sans-serif}
+#app{max-width:640px;margin:auto;padding:calc(16px + env(safe-area-inset-top)) 16px calc(160px + env(safe-area-inset-bottom))}
+h1,h2,p{margin:0}h1{font-size:28px}h2{font-size:20px;margin-bottom:12px}
+.top{display:flex;justify-content:space-between;align-items:start}
+.soft{color:var(--soft);font-size:14px}.done{color:var(--main);font-size:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0}
+button{font:inherit;min-height:44px;padding:8px 14px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--text)}
+button.on{background:var(--tint);color:var(--ontint);border-color:var(--main)}
+button.main{background:var(--main);color:var(--onmain);border-color:var(--main)}
+button:disabled{opacity:.5}
+.card{background:var(--card);border-radius:14px;padding:14px;margin-bottom:12px;overflow-wrap:anywhere}
+.head{display:flex;gap:12px;align-items:center;font-weight:600}
+.head input{width:24px;height:24px;flex:none;accent-color:var(--main)}
+.memory{margin-top:8px;white-space:pre-wrap}
+.tile{position:relative;width:84px;height:84px;padding:0;overflow:hidden;background:var(--line)}
+.tile img,.tile video{width:100%;height:100%;object-fit:cover;display:block;pointer-events:none}
+.tile span{position:absolute;inset:0;display:grid;place-items:center;color:#fff;font-size:24px;text-shadow:0 0 4px #000}
+#add{position:fixed;right:16px;bottom:calc(80px + env(safe-area-inset-bottom))}
+nav{position:fixed;left:0;right:0;bottom:0;display:flex;background:var(--card);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+nav button{flex:1;border:0;border-radius:0;min-height:60px}
+dialog{width:min(92vw,480px);max-height:88vh;overflow:auto;border:0;border-radius:16px;padding:20px;background:var(--card);color:var(--text)}
+dialog::backdrop{background:rgba(0,0,0,.55)}
+label.field{display:block;margin:12px 0;font-size:14px;color:var(--soft)}
+label.field input,textarea{display:block;width:100%;margin-top:4px;padding:10px;font:inherit;font-size:16px;color:var(--text);background:var(--bg);border:1px solid var(--line);border-radius:10px}
+.actions{display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;margin-top:16px}
+.view img,.view video{display:block;max-width:100%;max-height:65vh;margin:auto}
+</style>
+</head>
+<body>
+<main id="app"></main>
+<button id="add" class="main">+ Add</button>
+<nav><button id="todoTab">✅ To-do</button><button id="bucketTab">⭐ Bucket list</button></nav>
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+let bucket = false, showDone = false, entries = [], urls = [], drawId = 0;
+
+// ---------- Storage on this phone ----------
+const dbReady = new Promise((resolve, reject) => {
+  const r = indexedDB.open('my-lists', 1);
+  r.onupgradeneeded = () => {
+    r.result.createObjectStore('entries', {keyPath: 'id'});
+    r.result.createObjectStore('media');
+  };
+  r.onsuccess = () => resolve(r.result);
+  r.onerror = () => reject(r.error);
+});
+async function store(mode, work) {
+  const db = await dbReady;
+  return new Promise((resolve, reject) => {
+    const t = db.transaction(['entries', 'media'], mode);
+    const request = work(t.objectStore('entries'), t.objectStore('media'));
+    t.oncomplete = () => resolve(request ? request.result : undefined);
+    t.onabort = () => reject(t.error || new Error('Could not save'));
+  });
+}
+const getMedia = id => store('readonly', (e, m) => m.get(id));
+async function refresh() {
+  entries = await store('readonly', e => e.getAll());
+  render();
+}
+
+// ---------- Helpers ----------
+function h(tag, props, ...children) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (k.startsWith('aria-')) el.setAttribute(k, v); else el[k] = v;
+  }
+  el.append(...children.filter(c => c !== null && c !== false));
+  return el;
+}
+function btn(label, action, cls = '') {
+  const b = h('button', {type: 'button', className: cls}, label);
+  b.onclick = async () => {
+    b.disabled = true;
+    try { await action(); }
+    catch (err) { alert('Sorry, that did not work: ' + (err && err.message || err)); }
+    finally { b.disabled = false; }
+  };
+  return b;
+}
+function openDialog(title, content, actions, cls = '') {
+  const d = h('dialog', {className: cls}, h('h2', {}, title), ...content,
+    h('div', {className: 'actions'}, ...actions));
+  d.onclose = () => d.remove();
+  document.body.append(d);
+  d.showModal();
+  return d;
+}
+const newId = () => crypto.randomUUID();
+const dateText = t => new Date(t).toLocaleDateString('en-GB', {day: 'numeric', month: 'short', year: 'numeric'});
+function days(from, to) {
+  const day = t => { const d = new Date(t); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()); };
+  return Math.max(0, Math.round((day(to) - day(from)) / 86400000));
+}
+const dayText = n => n === 1 ? '1 day' : n + ' days';
+const pendingText = e => { const n = days(e.created, Date.now()); return n ? 'Pending for ' + dayText(n) : 'Added today'; };
+const tookText = e => { const n = days(e.created, e.completed); return n ? 'Took ' + dayText(n) : 'Done the same day'; };
+
+function mediaNode(url, type, controls) {
+  return type.startsWith('video')
+    ? h('video', {src: controls ? url : url + '#t=0.1', controls, muted: !controls, playsInline: true, preload: 'metadata'})
+    : h('img', {src: url, alt: 'Saved photo'});
+}
+
+// ---------- Main screen ----------
+function render() {
+  const mine = ++drawId;
+  urls.forEach(u => URL.revokeObjectURL(u));
+  urls = [];
+  const list = entries.filter(e => e.bucket === bucket);
+  const pending = list.filter(e => !e.completed).sort((a, b) => b.created - a.created);
+  const done = list.filter(e => e.completed).sort((a, b) => b.completed - a.completed);
+  const shown = showDone ? done : pending;
+  const tab = (label, on, value) => {
+    const b = btn(label, () => { showDone = value; render(); }, on ? 'on' : '');
+    b.setAttribute('aria-pressed', on);
+    return b;
+  };
+  $('app').replaceChildren(
+    h('div', {className: 'top'},
+      h('div', {}, h('h1', {}, bucket ? 'Bucket list' : 'To-do'),
+        h('p', {className: 'soft'}, bucket ? 'Long term' : 'Short term')),
+      btn('Backup', backupScreen)),
+    h('div', {className: 'row'},
+      tab(Pending (${pending.length}), !showDone, false),
+      tab(Completed (${done.length}), showDone, true)),
+    ...(shown.length ? shown.map(e => card(e, mine))
+      : [h('p', {className: 'soft'}, showDone ? 'Nothing completed yet.' : 'Nothing pending. Tap + Add to start.')])
+  );
+  $('todoTab').className = bucket ? '' : 'on';
+  $('bucketTab').className = bucket ? 'on' : '';
+}
+
+function card(e, mine) {
+  const check = h('input', {type: 'checkbox', checked: !!e.completed});
+  check.onchange = async () => {
+    if (!e.completed) { check.checked = false; memoryScreen(e); return; }
+    try {
+      await store('readwrite', s => { s.put({...e, completed: null}); });
+      await refresh();
+    } catch (err) { check.checked = true; alert('Could not save: ' + err.message); }
+  };
+  const tiles = h('div', {className: 'row'});
+  if (e.completed) e.media.forEach(m => {
+    const tile = btn('', () => viewer(m), 'tile');
+    tile.setAttribute('aria-label', m.type.startsWith('video') ? 'Play video' : 'View photo');
+    tiles.append(tile);
+    getMedia(m.id).then(blob => {
+      if (!blob || mine !== drawId) return;
+      const url = URL.createObjectURL(blob);
+      urls.push(url);
+      tile.append(mediaNode(url, m.type, false));
+      if (m.type.startsWith('video')) tile.append(h('span', {}, '▶️'));
+    }).catch(() => {});
+  });
+  return h('div', {className: 'card'},
+    h('label', {className: 'head'}, check, h('span', {}, e.title)),
+    e.note ? h('p', {}, e.note) : null,
+    h('p', {className: 'soft'}, 'Added: ' + dateText(e.created) + (e.completed ? '' : ' • ' + pendingText(e))),
+    e.completed ? h('p', {className: 'done'}, 'Completed: ' + dateText(e.completed) + ' • ' + tookText(e)) : null,
+    e.completed && e.memory ? h('p', {className: 'memory'}, e.memory) : null,
+    e.completed && e.media.length ? tiles : null,
+    h('div', {className: 'row'},
+      btn('Edit', () => editScreen(e)),
+      e.completed ? btn('Edit memory', () => memoryScreen(e)) : null,
+      btn('Delete', () => deleteScreen(e))));
+}
+
+// ---------- Add and edit ----------
+function editScreen(e) {
+  let inBucket = e ? e.bucket : bucket;
+  const title = h('input', {type: 'text', value: e ? e.title : ''});
+  const note = h('textarea', {rows: 3, value: e ? e.note : ''});
+  const kind = h('div', {className: 'row'});
+  const drawKind = () => kind.replaceChildren(
+    btn('To-do', () => { inBucket = false; drawKind(); }, inBucket ? '' : 'on'),
+    btn('Bucket list', () => { inBucket = true; drawKind(); }, inBucket ? 'on' : ''));
+  drawKind();
+  const d = openDialog(e ? 'Edit' : 'Add new', [kind,
+    h('label', {className: 'field'}, 'What do you want to do?', title),
+    h('label', {className: 'field'}, 'Details (optional)', note)], [
+    btn('Cancel', () => d.close()),
+    btn('Save', async () => {
+      if (!title.value.trim()) { alert('Enter what you want to do first.'); title.focus(); return; }
+      const base = e || {id: newId(), created: Date.now(), completed: null, memory: '', media: []};
+      await store('readwrite', s => {
+        s.put({...base, title: title.value.trim(), note: note.value.trim(), bucket: inBucket});
+      });
+      if (!e) { bucket = inBucket; showDone = false; }
+      d.close();
+      await refresh();
+    }, 'main')]);
+}
+
+// ---------- Complete and memories ----------
+function memoryScreen(e) {
+  let kept = [...e.media], added = [];
+  const previews = [];
+  const memory = h('textarea', {rows: 4, value: e.memory});
+  const box = h('div', {});
+  const picker = h('input', {type: 'file', accept: 'image/,video/', multiple: true, hidden: true});
+  const draw = () => box.replaceChildren(
+    ...kept.map((m, i) => h('div', {className: 'row'},
+      h('span', {}, (m.type.startsWith('video') ? 'Saved video ' : 'Saved photo ') + (i + 1)),
+      btn('View', () => viewer(m)),
+      btn('Remove', () => { kept = kept.filter(x => x !== m); draw(); }))),
+    ...added.map(a => h('div', {className: 'row'},
+      h('div', {className: 'tile'}, mediaNode(a.url, a.type, false)),
+      btn('Remove', () => { added = added.filter(x => x !== a); draw(); }))));
+  picker.onchange = () => {
+    for (const file of picker.files) {
+      if (!/^(image|video)\//.test(file.type)) { alert(file.name + ' is not a photo or video.'); continue; }
+      const url = URL.createObjectURL(file);
+      previews.push(url);
+      added.push({id: newId(), type: file.type, file, url});
+    }
+    picker.value = '';
+    draw();
+  };
+  draw();
+  const d = openDialog(e.completed ? 'Edit memory' : 'Completed! 🎉', [
+    h('p', {className: 'soft'}, 'Add a memory if you like. You can leave this empty.'),
+    h('label', {className: 'field'}, 'Notes (optional)', memory),
+    picker, btn('Add photos or videos', () => picker.click()), box], [
+    btn('Cancel', () => d.close()),
+    btn(e.completed ? 'Save' : 'Mark complete', async () => {
+      const files = [];
+      for (const a of added) {
+        files.push({id: a.id, type: a.type, blob: new Blob([await a.file.arrayBuffer()], {type: a.type})});
+      }
+      const removed = e.media.filter(m => !kept.includes(m));
+      await store('readwrite', (s, m) => {
+        files.forEach(f => m.put(f.blob, f.id));
+        removed.forEach(r => m.delete(r.id));
+        s.put({...e, memory: memory.value.trim(), completed: e.completed || Date.now(),
+          media: [...kept, ...files.map(f => ({id: f.id, type: f.type}))]});
+      });
+      d.close();
+      await refresh();
+    }, 'main')]);
+  d.onclose = () => { previews.forEach(u => URL.revokeObjectURL(u)); d.remove(); };
+}
+
+async function viewer(m) {
+  const blob = await getMedia(m.id);
+  if (!blob) throw new Error('This file is missing.');
+  const url = URL.createObjectURL(blob);
+  const d = openDialog('Memory', [mediaNode(url, m.type, true)], [btn('Close', () => d.close())], 'view');
+  d.onclose = () => { d.remove(); URL.revokeObjectURL(url); };
+}
+
+function deleteScreen(e) {
+  const d = openDialog('Delete this item?', [h('p', {}, "${e.title}" and its saved memories will be removed.)], [
+    btn('Cancel', () => d.close()),
+    btn('Delete', async () => {
+      await store('readwrite', (s, m) => { e.media.forEach(x => m.delete(x.id)); s.delete(e.id); });
+      d.close();
+      await refresh();
+    })]);
+}
+
+// ---------- Backup and restore ----------
+const MARK = 'MYLISTS1';
+
+async function makeBackup() {
+  const all = await store('readonly', e => e.getAll());
+  const blobs = [], media = [];
+  for (const m of all.flatMap(e => e.media)) {
+    const blob = await getMedia(m.id);
+    if (!blob) throw new Error('A saved photo or video is missing.');
+    blobs.push(blob);
+    media.push({id: m.id, type: m.type, size: blob.size});
+  }
+  const header = new TextEncoder().encode(JSON.stringify({entries: all, media}));
+  const length = new DataView(new ArrayBuffer(4));
+  length.setUint32(0, header.length);
+  const file = new Blob([MARK, length.buffer, header, ...blobs], {type: 'application/octet-stream'});
+  const url = URL.createObjectURL(file);
+  const now = new Date();
+  const stamp = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-');
+  const link = h('a', {href: url, download: my-lists-${stamp}.mylists});
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 300000);
+  try { localStorage.setItem('lastBackup', Date.now()); } catch (err) {}
+}
+
+async function restoreBackup(file) {
+  const start = await file.slice(0, 12).arrayBuffer();
+  if (start.byteLength < 12 || new TextDecoder().decode(start.slice(0, 8)) !== MARK) {
+    throw new Error('This is not a My Lists backup file.');
+  }
+  const size = new DataView(start).getUint32(8);
+  let header;
+  try { header = JSON.parse(await file.slice(12, 12 + size).text()); }
+  catch (err) { throw new Error('The backup file is damaged.'); }
+  let position = 12 + size;
+  if (position + header.media.reduce((sum, m) => sum + m.size, 0) !== file.size) {
+    throw new Error('The backup file is incomplete. Copy it to this phone again.');
+  }
+  try {
+    for (const m of header.media) {
+      const data = await file.slice(position, position + m.size).arrayBuffer();
+      position += m.size;
+      await store('readwrite', (e, s) => { s.put(new Blob([data], {type: m.type}), m.id); });
+    }
+    await store('readwrite', s => { header.entries.forEach(e => s.put(e)); });
+  } finally {
+    // Remove any photo or video that no item uses.
+    const all = await store('readonly', e => e.getAll());
+    const used = new Set(all.flatMap(e => e.media.map(m => m.id)));
+    const keys = await store('readonly', (e, m) => m.getAllKeys());
+    await store('readwrite', (e, m) => { keys.filter(k => !used.has(k)).forEach(k => m.delete(k)); });
+  }
+  return header.entries.length;
+}
+
+function backupScreen() {
+  let last = null;
+  try { last = Number(localStorage.getItem('lastBackup')) || null; } catch (err) {}
+  const status = h('p', {className: 'soft', 'aria-live': 'polite'}, last ? 'Last backup: ' + dateText(last) : 'No backup made yet.');
+  const picker = h('input', {type: 'file', hidden: true});
+  picker.onchange = async () => {
+    const file = picker.files[0];
+    picker.value = '';
+    if (!file || !confirm('Restore this backup? Items also in the backup will go back to their backed-up version. Your other items stay.')) return;
+    status.textContent = 'Restoring. Keep the app open…';
+    try {
+      const count = await restoreBackup(file);
+      await refresh();
+      status.textContent = Restored ${count} item(s).;
+    } catch (err) { status.textContent = 'Not restored: ' + err.message; }
+  };
+  const d = openDialog('Backup', [status, picker,
+    h('div', {className: 'row'},
+      btn('Back up everything', async () => {
+        status.textContent = 'Preparing your backup…';
+        try { await makeBackup(); status.textContent = 'Backup created. Check your downloads, then copy it to Google Drive.'; }
+        catch (err) { status.textContent = 'Backup failed: ' + err.message; }
+      }, 'main'),
+      btn('Restore', () => picker.click()))], [btn('Close', () => d.close())]);
+}
+
+// ---------- Start ----------
+$('add').onclick = () => editScreen(null);
+$('todoTab').onclick = () => { bucket = false; render(); };
+$('bucketTab').onclick = () => { bucket = true; render(); };
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && !document.querySelector('dialog')) render();
+});
+(() => { // Home screen icon for iPhone
+  const c = h('canvas', {width: 180, height: 180}), g = c.getContext('2d');
+  g.fillStyle = '#0F6E56'; g.fillRect(0, 0, 180, 180);
+  g.strokeStyle = '#fff'; g.lineWidth = 18; g.lineCap = g.lineJoin = 'round';
+  g.beginPath(); g.moveTo(48, 94); g.lineTo(78, 124); g.lineTo(134, 60); g.stroke();
+  document.head.append(h('link', {rel: 'apple-touch-icon', href: c.toDataURL()}));
+})();
+if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
+refresh().catch(err => { $('app').textContent = 'Could not open your lists: ' + err.message; });
+</script>
+</body>
+</html>
