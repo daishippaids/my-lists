@@ -138,8 +138,8 @@ function render() {
         h('p', {className: 'soft'}, bucket ? 'Long term' : 'Short term')),
       btn('Backup', backupScreen)),
     h('div', {className: 'row'},
-      tab(Pending (${pending.length}), !showDone, false),
-      tab(Completed (${done.length}), showDone, true)),
+      tab('Pending (' + pending.length + ')', !showDone, false),
+      tab('Completed (' + done.length + ')', showDone, true)),
     ...(shown.length ? shown.map(e => card(e, mine))
       : [h('p', {className: 'soft'}, showDone ? 'Nothing completed yet.' : 'Nothing pending. Tap + Add to start.')])
   );
@@ -214,7 +214,8 @@ function memoryScreen(e) {
   const previews = [];
   const memory = h('textarea', {rows: 4, value: e.memory});
   const box = h('div', {});
-  const picker = h('input', {type: 'file', accept: 'image/,video/', multiple: true, hidden: true});
+  const any = String.fromCharCode(42);
+  const picker = h('input', {type: 'file', accept: 'image/' + any + ',video/' + any, multiple: true, hidden: true});
   const draw = () => box.replaceChildren(
     ...kept.map((m, i) => h('div', {className: 'row'},
       h('span', {}, (m.type.startsWith('video') ? 'Saved video ' : 'Saved photo ') + (i + 1)),
@@ -225,7 +226,10 @@ function memoryScreen(e) {
       btn('Remove', () => { added = added.filter(x => x !== a); draw(); }))));
   picker.onchange = () => {
     for (const file of picker.files) {
-      if (!/^(image|video)\//.test(file.type)) { alert(file.name + ' is not a photo or video.'); continue; }
+      if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
+        alert(file.name + ' is not a photo or video.');
+        continue;
+      }
       const url = URL.createObjectURL(file);
       previews.push(url);
       added.push({id: newId(), type: file.type, file, url});
@@ -266,7 +270,7 @@ async function viewer(m) {
 }
 
 function deleteScreen(e) {
-  const d = openDialog('Delete this item?', [h('p', {}, "${e.title}" and its saved memories will be removed.)], [
+  const d = openDialog('Delete this item?', [h('p', {}, '"' + e.title + '" and its saved memories will be removed.')], [
     btn('Cancel', () => d.close()),
     btn('Delete', async () => {
       await store('readwrite', (s, m) => { e.media.forEach(x => m.delete(x.id)); s.delete(e.id); });
@@ -294,7 +298,7 @@ async function makeBackup() {
   const url = URL.createObjectURL(file);
   const now = new Date();
   const stamp = [now.getFullYear(), now.getMonth() + 1, now.getDate()].map(n => String(n).padStart(2, '0')).join('-');
-  const link = h('a', {href: url, download: my-lists-${stamp}.mylists});
+  const link = h('a', {href: url, download: 'my-lists-' + stamp + '.mylists'});
   document.body.append(link);
   link.click();
   link.remove();
@@ -339,14 +343,17 @@ function backupScreen() {
   const picker = h('input', {type: 'file', hidden: true});
   picker.onchange = async () => {
     const file = picker.files[0];
-    picker.value = '';
-    if (!file || !confirm('Restore this backup? Items also in the backup will go back to their backed-up version. Your other items stay.')) return;
+    if (!file || !confirm('Restore this backup? Items also in the backup will go back to their backed-up version. Your other items stay.')) {
+      picker.value = '';
+      return;
+    }
     status.textContent = 'Restoring. Keep the app open…';
     try {
       const count = await restoreBackup(file);
       await refresh();
-      status.textContent = Restored ${count} item(s).;
+      status.textContent = 'Restored ' + count + ' item(s).';
     } catch (err) { status.textContent = 'Not restored: ' + err.message; }
+    picker.value = '';
   };
   const d = openDialog('Backup', [status, picker,
     h('div', {className: 'row'},
