@@ -383,5 +383,41 @@ if (navigator.storage && navigator.storage.persist) navigator.storage.persist().
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 refresh().catch(err => { $('app').textContent = 'Could not open your lists: ' + err.message; });
 </script>
+<style>
+body{--main:#4F46E5;--onmain:#fff;--tint:#4F46E5;--ontint:#fff;--g1:#4F46E5;--g2:#1D5FC4}
+body:has(#bucketTab.on){--main:#C02672;--tint:#C02672;--g1:#C02672;--g2:#B4470B}
+.top{background:linear-gradient(120deg,var(--g1),var(--g2));color:#fff;border-radius:18px;padding:14px 16px;align-items:center}
+.top h1{font-size:24px;line-height:1.2}
+.top .soft{color:#fff}
+.top button{background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.5);color:#fff}
+.card{padding:10px 14px;margin-bottom:8px;color:#fff;cursor:pointer}
+.card:nth-child(5n+3){background:#6D3FC8}
+.card:nth-child(5n+4){background:#C02672}
+.card:nth-child(5n){background:#1D5FC4}
+.card:nth-child(5n+1){background:#0B7266}
+.card:nth-child(5n+2){background:#B4470B}
+.card .head span{flex:1}
+.card .head::after{content:"⋮";font-size:20px}
+.card .head input{color-scheme:light;accent-color:#fff;margin:0}
+.card p{margin-left:36px;font-size:14px}
+.card .soft,.card .done{color:#fff;font-size:12px}
+.card > .row:last-child{display:none;margin:8px 0 2px 36px}
+.card.open > .row:last-child,.card:has(:focus-visible) > .row:last-child{display:flex}
+.card > .row:last-child button{min-height:40px;padding:4px 12px;font-size:14px;background:rgba(255,255,255,.18);border-color:rgba(255,255,255,.5);color:#fff}
+</style>
+<script>
+document.getElementById('app').addEventListener('click', e => {
+  const card = e.target.closest('.card');
+  if (!card || e.target.closest('button,input')) return;
+  e.preventDefault();
+  card.classList.toggle('open');
+});
+function themeBar() {
+  const inBucket = document.getElementById('bucketTab').className === 'on';
+  document.querySelector('meta[name="theme-color"]').content = inBucket ? '#C02672' : '#4F46E5';
+}
+new MutationObserver(themeBar).observe(document.getElementById('bucketTab'), {attributes: true});
+themeBar();
+</script>
 </body>
 </html>
